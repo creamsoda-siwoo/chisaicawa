@@ -182,21 +182,77 @@ const ACCS = {
   badge: { name: '토벌 배지', icon: '🎖️', desc: '공격 +10%' },
   star: { name: '별 브로치', icon: '⭐', desc: '전투 시작 때 기력 +15' },
 };
-// 소품 스킨: 캐릭터 그림 위에 얹는 이모지 소품 (pos: head=머리 위, face=눈 높이)
-const SKINS = {
-  ribbon: { name: '빨간 리본', icon: '🎀', price: 300, pos: 'head' },
-  flower: { name: '꽃 머리핀', icon: '🌸', price: 300, pos: 'head' },
-  cap: { name: '야구 모자', icon: '🧢', price: 600, pos: 'head' },
-  straw: { name: '밀짚모자', icon: '👒', price: 800, pos: 'head' },
-  berry: { name: '딸기 장식', icon: '🍓', price: 800, pos: 'head' },
-  phones: { name: '헤드폰', icon: '🎧', price: 1500, pos: 'head' },
-  shades: { name: '선글라스', icon: '🕶️', price: 1500, pos: 'face' },
-  grad: { name: '학사모', icon: '🎓', price: 2500, pos: 'head' },
-  silk: { name: '실크햇', icon: '🎩', price: 4000, pos: 'head' },
-  crown: { name: '반짝 왕관', icon: '👑', price: 0, pos: 'head', ach: 'rank1', how: '업적 「토벌 1급」 보상' },
-  halo: { name: '별빛 후광', icon: '✨', price: 0, pos: 'head', ach: 'shiny10', how: '업적 「반짝 수집가」 보상' },
-};
-const skinOf = id => (S && S.skin && S.skin[id]) || '';
+// 내 그림 스킨: 플레이어가 고른 그림 파일을 이 기기에만 저장해 동료 모습으로 사용
+const SKIN_KEY = 'chiikawa-rpg-skins-v1';
+let MYSKINS = {};
+try { MYSKINS = JSON.parse(localStorage.getItem(SKIN_KEY) || '{}'); } catch (e) { MYSKINS = {}; }
+const SKIN_IMG = {};
+function skinImage(id) {
+  if (!MYSKINS[id]) return null;
+  if (!SKIN_IMG[id] || SKIN_IMG[id].src !== MYSKINS[id]) { SKIN_IMG[id] = new Image(); SKIN_IMG[id].src = MYSKINS[id]; }
+  return SKIN_IMG[id];
+}
+const heroImg = id => MYSKINS[id] || HERO_IMG[id];
+function saveSkins() {
+  try { localStorage.setItem(SKIN_KEY, JSON.stringify(MYSKINS)); return true; } catch (e) { return false; }
+}
+// 흰 배경을 가장자리부터 지우고, 그림만 남게 잘라서 최대 256px로 줄인다
+function prepareSkin(file, cutBg) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => {
+      URL.revokeObjectURL(url);
+      const k = Math.min(1, 512 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      const g = c.getContext('2d'); g.drawImage(im, 0, 0, c.width, c.height);
+      const d = g.getImageData(0, 0, c.width, c.height), px = d.data, W = c.width, H = c.height;
+      if (cutBg) {
+        const bg = i => px[i + 3] > 0 && Math.min(px[i], px[i + 1], px[i + 2]) > 225 && Math.max(px[i], px[i + 1], px[i + 2]) - Math.min(px[i], px[i + 1], px[i + 2]) < 30;
+        const seen = new Uint8Array(W * H), q = [];
+        for (let x = 0; x < W; x++) q.push(x, (H - 1) * W + x);
+        for (let y = 0; y < H; y++) q.push(y * W, y * W + W - 1);
+        while (q.length) {
+          const p = q.pop();
+          if (seen[p]) continue;
+          seen[p] = 1;
+          if (!bg(p * 4)) continue;
+          px[p * 4 + 3] = 0;
+          const x = p % W, y = (p - x) / W;
+          if (x > 0) q.push(p - 1); if (x < W - 1) q.push(p + 1); if (y > 0) q.push(p - W); if (y < H - 1) q.push(p + W);
+        }
+        g.putImageData(d, 0, 0);
+      }
+      let x0 = W, y0 = H, x1 = -1, y1 = -1;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (px[(y * W + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (x1 < 0) return rej(new Error('empty'));
+      const cw = x1 - x0 + 1, ch = y1 - y0 + 1, s2 = Math.min(1, 256 / Math.max(cw, ch));
+      const o = document.createElement('canvas'); o.width = Math.round(cw * s2); o.height = Math.round(ch * s2);
+      o.getContext('2d').drawImage(c, x0, y0, cw, ch, 0, 0, o.width, o.height);
+      res(o.toDataURL('image/png'));
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('load')); };
+    im.src = url;
+  });
+}
+const skinInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
+skinInput.style.display = 'none';
+document.body.appendChild(skinInput);
+let skinTarget = null;
+skinInput.addEventListener('change', async () => {
+  const f = skinInput.files[0];
+  skinInput.value = '';
+  if (!f || !skinTarget) return;
+  try {
+    const data = await prepareSkin(f, S.skinCutBg !== false);
+    const prev = MYSKINS[skinTarget];
+    MYSKINS[skinTarget] = data;
+    if (!saveSkins()) { if (prev) MYSKINS[skinTarget] = prev; else delete MYSKINS[skinTarget]; toast('저장 공간이 부족해요. 다른 동료의 스킨을 되돌려 보세요'); return; }
+    S.skinMade = (S.skinMade || 0) + 1;
+    toast(`🖼️ ${HERO[skinTarget].name}의 모습을 바꿨어요!`);
+    checkAch(); save();
+    if (mode === 'panel') redrawPanel();
+  } catch (e) { toast('그림을 읽지 못했어요. 다른 파일을 골라 주세요'); }
+});
 const THEMES = {
   base: { name: '크림 (기본)', bg: '#fff7ea', pink: '#f7b6c4', yellow: '#fff1b8', green: '#a6dc86', blue: '#9cc6e4', page: '#e9dfd2' },
   sakura: { name: '벚꽃', bg: '#fff0f4', pink: '#f6a4bd', yellow: '#ffe1ea', green: '#f7c2d2', blue: '#d7c4f2', page: '#f5d6df' },
@@ -211,7 +267,6 @@ function applyTheme() {
   r.setProperty('--green', t.green); r.setProperty('--blue', t.blue);
   document.body.style.background = t.page;
 }
-const skinHtml = id => skinOf(id) ? `<span class="skin ${SKINS[skinOf(id)].pos}">${SKINS[skinOf(id)].icon}</span>` : '';
 const accOf = m => (m && m.acc) || '';
 const bondPts = id => (S && S.bond && S.bond[id]) || 0;
 const bondLv = id => { const p = bondPts(id); return p >= 100 ? 3 : p >= 50 ? 2 : p >= 20 ? 1 : 0; };
@@ -319,7 +374,7 @@ const ACH = [
   { id: 'wave25', name: '랭킹전 챔피언', desc: '랭킹전 25웨이브 돌파', goal: 25, now: () => S.bestWave, coin: 10000 },
   { id: 'shiny1', name: '반짝반짝', desc: '반짝 몬스터를 처음 토벌', goal: 1, now: () => Object.values(S.shiny).reduce((a, n) => a + n, 0), coin: 1000 },
   { id: 'shiny10', name: '반짝 수집가', desc: '반짝 몬스터를 10마리 토벌', goal: 10, now: () => Object.values(S.shiny).reduce((a, n) => a + n, 0), coin: 6000 },
-  { id: 'fashion', name: '패셔니스타', desc: '스킨을 5개 모으기', goal: 5, now: () => Object.keys(S.skinsOwned).length, coin: 2000 },
+  { id: 'fashion', name: '나만의 모습', desc: '내 그림으로 스킨 만들기', goal: 1, now: () => S.skinMade || 0, coin: 1000 },
   { id: 'photo', name: '찰칵!', desc: '사진 찍기', goal: 1, now: () => S.photos || 0, coin: 300 },
   { id: 'rank1', name: '토벌 1급', desc: '토벌 1급 시험에 합격', goal: 1, now: () => S.quest >= 11 ? 1 : 0, coin: 10000 },
 ];
@@ -624,7 +679,7 @@ function freshState() {
     flags: { usagi: false, boss1: false, boss2: false, momonga: false, kuri: false, shisa: false, rakko: false, siren: false, sphinx: false, witch: false, deka2: false, furuhon: false, pajama: false, pochette: false },
     dex: {}, autoBattle: false, speed: 1, sound: true,
     visited: { town: true }, decor: {}, ach: {}, achSeen: {}, weedTotal: 0, meal: null, cooked: 0, arenaWins: 0,
-    bond: {}, chests: {}, accs: {}, shiny: {}, minimap: true, bgm: true, skin: {}, skinsOwned: {}, theme: 'base', photos: 0, bestWave: 0, challRuns: 0, rq: null, rqDone: 0, lastLogin: '', streak: 0, gifts: 0,
+    bond: {}, chests: {}, accs: {}, shiny: {}, minimap: true, bgm: true, skinCutBg: true, skinMade: 0, theme: 'base', photos: 0, bestWave: 0, challRuns: 0, rq: null, rqDone: 0, lastLogin: '', streak: 0, gifts: 0,
     steps: 0, playTime: 0,
   };
 }
@@ -902,14 +957,6 @@ function pullWeed(w) {
 }
 
 /* ---------- 맵 렌더 ---------- */
-function drawSkin(id, x, y, h, bob) {
-  const k = skinOf(id);
-  if (!k) return;
-  const sk = SKINS[k], size = h * .55;
-  ctx.fillStyle = '#000'; ctx.globalAlpha = 1;
-  ctx.font = `${Math.round(size)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(sk.icon, x, y - (bob || 0) - h * (sk.pos === 'face' ? .52 : .93));
-}
 function drawSprite(img, x, y, h, flip, bob) {
   if (!img || !img.complete || !img.naturalWidth) return;
   const w = h * img.naturalWidth / img.naturalHeight;
@@ -978,7 +1025,7 @@ function render() {
     const dir = i === 0 ? S.dir : (rt.chain[i - 1].x < rt.chain[i].x ? 'left' : rt.chain[i - 1].x > rt.chain[i].x ? 'right' : S.dir);
     const bob = rt.moving ? Math.abs(Math.sin(k * Math.PI)) * 5 : Math.abs(Math.sin(rt.time * 2.4 + i)) * 1.5;
     const h = m.id === 'chiikawa' ? T * 1.05 : T * 1.12;
-    sprites.push({ y: p.y + (i ? -0.01 * i : 0.02), draw: () => { drawSprite(IMG[m.id], p.x * T + T / 2, p.y * T + T - 2, h, dir === 'left', bob); drawSkin(m.id, p.x * T + T / 2, p.y * T + T - 2, h, bob); } });
+    sprites.push({ y: p.y + (i ? -0.01 * i : 0.02), draw: () => drawSprite(skinImage(m.id) || IMG[m.id], p.x * T + T / 2, p.y * T + T - 2, h, dir === 'left', bob) });
   });
   sprites.sort((a, b) => a.y - b.y).forEach(s => s.draw());
 
@@ -1144,7 +1191,8 @@ function nextLine() {
   }
   const [who, text] = d.lines[d.i], sp = SPEAKERS[who] || SPEAKERS.n;
   $('#dlg-name').textContent = sp.name;
-  $('#dlg-face').innerHTML = sp.img ? `<img src="${sp.img}" alt="">` : '';
+  const face = HERO_IMG[who] ? heroImg(who) : sp.img;
+  $('#dlg-face').innerHTML = face ? `<img src="${face}" alt="">` : '';
   d.full = text;
   let n = 0;
   d.typing = true;
@@ -1631,7 +1679,7 @@ function startBattle(ids, opts = {}) {
       </div>`).join('');
     bEl.party.innerHTML = B.heroes.map((h, i) => `
       <div class="pc" data-i="${i}">
-        <div class="pc-img"><img src="${HERO_IMG[h.id]}" alt="">${skinHtml(h.id)}</div>
+        <div class="pc-img"><img src="${heroImg(h.id)}" alt=""></div>
         <div class="pc-name">${h.name} <small>Lv.${h.m.lv}</small></div>
         <div class="bar"><i></i></div>
         <div class="bar mp"><i></i></div>
@@ -2239,15 +2287,16 @@ panel.body.addEventListener('click', e => { const b = e.target.closest('[data-a]
 function memberCard(m) {
   const st = heroStats(m), h = HERO[m.id];
   return `<div class="card">
-    <div class="ico wear"><img src="${HERO_IMG[m.id]}" alt="">${skinHtml(m.id)}</div>
+    <div class="ico wear"><img src="${heroImg(m.id)}" alt=""></div>
     <div class="main">
       <b>${h.name}</b> <span class="muted">Lv.${m.lv}</span>
       <div class="muted">HP ${m.hp}/${st.maxHp} · 기력 ${m.mp}/${st.maxMp}</div>
       <div class="bar exp"><i style="width:${m.exp / expNext(m.lv) * 100}%"></i></div>
       <div class="stats"><span>공격 ${st.atk}</span><span>방어 ${st.def}</span><span>속도 ${st.spd}</span></div>
       <div class="muted">무기 +${m.wpn} · 부적 +${m.charm} · 다음 레벨까지 ${expNext(m.lv) - m.exp}</div>
-      <div class="muted">스킨: ${skinOf(m.id) ? `${SKINS[skinOf(m.id)].icon} ${SKINS[skinOf(m.id)].name}` : '없음'}
-        ${Object.keys(S.skinsOwned || {}).length ? `<button class="btn white mini" data-a="skin" data-id="${m.id}">바꾸기</button>` : ''}</div>
+      <div class="muted">🖼️ 스킨: ${MYSKINS[m.id] ? '내 그림' : '기본'}
+        <button class="btn white mini" data-a="skin" data-id="${m.id}">그림 고르기</button>
+        ${MYSKINS[m.id] ? `<button class="btn white mini" data-a="skinreset" data-id="${m.id}">되돌리기</button>` : ''}</div>
       <div class="muted">장신구: ${accOf(m) ? `${ACCS[m.acc].icon} ${ACCS[m.acc].name} (${ACCS[m.acc].desc})` : '없음'}
         ${Object.keys(S.accs || {}).length ? `<button class="btn white mini" data-a="acc" data-id="${m.id}">바꾸기</button>` : ''}</div>
       <div class="skills-list">${h.skills.map(s => `<span class="${m.lv >= s.lv ? 'on' : ''}">${m.lv >= s.lv ? '✨' : '🔒'}${s.name}${m.lv >= s.lv ? '' : ' (Lv.' + s.lv + ')'}</span>`).join('')}</div>
@@ -2352,6 +2401,9 @@ function openMenu() {
       <div class="box"><h3>게임 설정</h3>
         <div class="row"><button class="btn ${S.bgm ? 'pink' : 'white'}" data-a="bgm">🎵 배경음악 ${S.bgm ? 'ON' : 'OFF'}</button>
         <button class="btn ${S.minimap ? 'pink' : 'white'}" data-a="minimap">🗺️ 미니맵 ${S.minimap ? 'ON' : 'OFF'}</button></div>
+        <h3 style="margin-top:10px">🖼️ 내 그림 스킨</h3>
+        <p class="muted">메뉴 → 동료의 「그림 고르기」로 내가 그린 그림이나 가진 그림을 동료 모습으로 쓸 수 있어요. 그림은 이 기기에만 저장되고 저장 코드에는 들어가지 않아요.</p>
+        <div class="row"><button class="btn ${S.skinCutBg !== false ? 'pink' : 'white'}" data-a="cutbg">흰 배경 자동으로 지우기 ${S.skinCutBg !== false ? 'ON' : 'OFF'}</button></div>
         <h3 style="margin-top:10px">🎨 화면 스킨</h3>
         <div class="row theme-row">${Object.entries(THEMES).map(([k, t]) => `<button class="btn ${S.theme === k ? 'on' : 'white'}" data-a="theme" data-k="${k}" style="background:${t.bg};${S.theme === k ? 'outline:3px solid var(--ink);' : ''}"><span class="swatch" style="background:${t.pink}"></span>${t.name}</button>`).join('')}</div>
         <div class="row" style="margin-top:8px"><button class="btn blue" data-a="photo">📸 사진 찍기</button></div>
@@ -2369,12 +2421,8 @@ function openMenu() {
       else { if (S.active.length >= PARTY_MAX) return toast(`최대 ${PARTY_MAX}명까지 함께 갈 수 있어요`); S.active.push(d.id); }
       resetChain(); save(); redrawPanel();
     }
-    else if (d.a === 'skin') {
-      const list = ['', ...Object.keys(SKINS).filter(k => S.skinsOwned[k])];
-      S.skin[d.id] = list[(list.indexOf(skinOf(d.id)) + 1) % list.length];
-      toast(S.skin[d.id] ? `${SKINS[S.skin[d.id]].icon} ${HERO[d.id].name}: ${SKINS[S.skin[d.id]].name}` : `${HERO[d.id].name}: 스킨 해제`);
-      save(); redrawPanel();
-    }
+    else if (d.a === 'skin') { skinTarget = d.id; skinInput.click(); }
+    else if (d.a === 'skinreset') { delete MYSKINS[d.id]; saveSkins(); toast(`${HERO[d.id].name}의 모습을 기본으로 되돌렸어요`); redrawPanel(); }
     else if (d.a === 'acc') {
       const m = S.party.find(x => x.id === d.id);
       const free = id => (S.accs[id] || 0) - S.party.filter(x => x !== m && x.acc === id).length;
@@ -2389,6 +2437,7 @@ function openMenu() {
     else if (d.a === 'sound') { S.sound = !S.sound; sfx('menu'); redrawPanel(); }
     else if (d.a === 'bgm') { S.bgm = !S.bgm; if (!S.bgm) bgmStop(); redrawPanel(); }
     else if (d.a === 'minimap') { S.minimap = !S.minimap; redrawPanel(); }
+    else if (d.a === 'cutbg') { S.skinCutBg = S.skinCutBg === false; save(); redrawPanel(); }
     else if (d.a === 'theme') { S.theme = d.k; applyTheme(); save(); redrawPanel(); }
     else if (d.a === 'photo') { closePanel(); takePhoto(); }
     else if (d.a === 'speed') { S.speed = S.speed >= 3 ? 1 : S.speed + 1; redrawPanel(); }
@@ -2502,18 +2551,8 @@ function openHome() {
 }
 
 function openShop() {
-  openPanel('도구점', [['items', '🎒 도구'], ['equip', '🗡️ 장비 강화'], ['skin', '👒 스킨']], tab => {
+  openPanel('도구점', [['items', '🎒 도구'], ['equip', '🗡️ 장비 강화']], tab => {
     let h = `<div class="box">보유 보수: <b>${fmt(S.coins)}💰</b></div>`;
-    if (tab === 'skin') {
-      return h + `<div class="box muted">산 스킨은 모든 동료가 쓸 수 있어요. 메뉴 → 동료에서 「스킨 바꾸기」로 씌워 보세요.</div>` +
-        Object.entries(SKINS).map(([k, sk]) => {
-          const own = S.skinsOwned[k], achOk = sk.ach && S.ach[sk.ach];
-          return `<div class="card"><div class="ico" style="font-size:34px">${sk.icon}</div>
-            <div class="main"><b>${sk.name}</b><div class="muted">${own ? '✅ 가지고 있어요' : sk.ach ? sk.how : '머리 위에 얹는 소품'}</div></div>
-            ${own ? '' : sk.ach ? `<button class="btn pink" data-a="skinget" data-k="${k}" ${achOk ? '' : 'disabled'}>받기</button>`
-              : `<button class="btn yellow" data-a="skinbuy" data-k="${k}" ${S.coins < sk.price ? 'disabled' : ''}>사기<small>💰 ${fmt(sk.price)}</small></button>`}</div>`;
-        }).join('');
-    }
     if (tab === 'items') {
       h += Object.entries(ITEMS).filter(([, it]) => it.shop !== false).map(([k, it]) => `<div class="card"><div class="ico">${it.icon}</div>
         <div class="main"><b>${it.name}</b> <span class="muted">보유 ${S.items[k]}</span><div class="muted">${it.desc}</div></div>
@@ -2533,15 +2572,7 @@ function openShop() {
     }
     return h;
   }, d => {
-    if (d.a === 'skinbuy' || d.a === 'skinget') {
-      const sk = SKINS[d.k];
-      if (S.skinsOwned[d.k]) return;
-      if (d.a === 'skinbuy') { if (S.coins < sk.price) return; S.coins -= sk.price; }
-      else if (!S.ach[sk.ach]) return;
-      S.skinsOwned[d.k] = true; sfx('coin');
-      toast(`${sk.icon} 「${sk.name}」 스킨을 얻었다!`); checkAch(); save();
-    }
-    else if (d.a === 'buy') { const it = ITEMS[d.k]; if (S.coins >= it.price) { S.coins -= it.price; S.items[d.k]++; toast(`${it.icon} ${josa(it.name, '을를')} 샀다!`); } }
+    if (d.a === 'buy') { const it = ITEMS[d.k]; if (S.coins >= it.price) { S.coins -= it.price; S.items[d.k]++; toast(`${it.icon} ${josa(it.name, '을를')} 샀다!`); } }
     else if (d.a === 'wpn') { const m = S.party[+d.i], c = wpnCost(m.wpn); if (S.coins >= c && m.wpn < EQUIP_MAX) { S.coins -= c; m.wpn++; toast('🗡️ 무기가 튼튼해졌다!'); } }
     else if (d.a === 'charm') { const m = S.party[+d.i], c = charmCost(m.charm); if (S.coins >= c && m.charm < EQUIP_MAX) { S.coins -= c; m.charm++; toast('🧿 부적이 반짝인다!'); } }
     redrawPanel();

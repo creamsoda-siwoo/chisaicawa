@@ -334,10 +334,5 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 /* ===== 스킨 ===== */
 .pc-img, .ico.wear { position: relative; display: flex; justify-content: center; }
 .pc-img img { height: 48px; max-width: 100%; object-fit: contain; }
-.skin { position: absolute; left: 50%; transform: translateX(-50%); line-height: 1; pointer-events: none; }
-.pc-img .skin.head { top: -12px; font-size: 22px; }
-.pc-img .skin.face { top: 14px; font-size: 18px; }
-.ico.wear .skin.head { top: -8px; font-size: 24px; }
-.ico.wear .skin.face { top: 18px; font-size: 20px; }
 .theme-row .btn { flex: 0 0 auto; font-size: 13px; padding: 5px 10px; display: flex; align-items: center; gap: 5px; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--ink); }
